@@ -216,18 +216,82 @@ test("a built release archive preserves public entries, types, and class identit
       missing: "missing",
       unwrapError: true,
     });
+    const contracts = join(consumer, "contracts.ts");
+    writeFileSync(
+      contracts,
+      [
+        'import { Option } from "outcome/option";',
+        'import { Result } from "outcome/result";',
+        "const start = Result.Ok(1);",
+        "start.andThen(async (value) => Result.Ok(value));",
+        "void start.andThenAsync(async (value) => String(value));",
+        "start.andThen((value: string) => Result.Ok(value));",
+        "start.ifSuccess((value) => Promise.resolve(value));",
+        "Option.Some(1).ifSome((value) => value > 0 ? value : Promise.resolve(value));",
+        "void Result.Try(() => 1, async () => 'offline');",
+        "Option.Some(1).map(Option.Some(1).unwrap);",
+        "Result.Zip(() => Result.Ok(1));",
+        "const task: () => { then?: PromiseLike<number>['then'] } = () => Promise.resolve(1);",
+        "void Result.Try(task);",
+      ].join("\n"),
+    );
+    const rejected = Bun.spawnSync(
+      [
+        process.execPath,
+        join(root, "node_modules", "typescript", "bin", "tsc"),
+        "--noEmit",
+        "-p",
+        join(consumer, "tsconfig.json"),
+        "--pretty",
+        "false",
+      ],
+      { cwd: consumer, stdout: "pipe", stderr: "pipe" },
+    );
+    expect(rejected.exitCode).toBe(1);
+    const diagnostics = rejected.stdout.toString().split(/^contracts\.ts\(/m);
+    expect(diagnostics).toHaveLength(10);
+    expect(diagnostics[1]).toContain(
+      "Return a Result from andThen or use andThenAsync for promises",
+    );
+    expect(diagnostics[2]).toContain(
+      "Return a Result or a promise of a Result from andThenAsync",
+    );
+    expect(diagnostics[3]).toContain(
+      "Type 'number' is not assignable to type 'string'",
+    );
+    expect(diagnostics[4]).toContain(
+      "Observer callbacks must be synchronous. Use await match(...) for async work",
+    );
+    expect(diagnostics[5]).toContain(
+      "Observer callbacks must be synchronous. Use await match(...) for async work",
+    );
+    expect(diagnostics[6]).toContain(
+      "Return an error value directly. The error mapper must be synchronous",
+    );
+    expect(diagnostics[7]).toContain(
+      "The 'this' types of each signature are incompatible",
+    );
+    expect(diagnostics[8]).toContain(
+      "Zip requires a record. Use Join for arrays and tuples",
+    );
+    expect(diagnostics[9]).toContain(
+      "Return a value or a thenable with a required then method that accepts a fulfillment callback",
+    );
     const installed = join(consumer, "node_modules", "outcome");
     expect(readdirSync(installed).sort()).toEqual([
       "LICENSE",
       "README.md",
       "index.d.ts",
       "index.mjs",
+      "observer.d.ts",
       "option.d.ts",
       "option.js",
       "package.json",
+      "pipe.d.ts",
       "result.d.ts",
       "result.js",
       "unwrap-error.d.ts",
+      "zip-record.d.ts",
     ]);
     const names = run(
       [

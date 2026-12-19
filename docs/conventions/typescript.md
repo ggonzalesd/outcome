@@ -43,6 +43,8 @@ from installing repository development dependencies.
   generic parameters remain available. Successful commands without a payload use void.
 - `map`, `mapError`, `ifSuccess`, and `ifFailure` visit only the active variant. Their functional
   counterparts preserve type inference until an input Result is supplied. Callback exceptions propagate.
+  Observer methods ignore callback output and reject visible thenables. Use an awaited `match`
+  for async branch work. `map` keeps any returned wrapper or promise as the new payload.
 - `match` and its curried static counterpart `Match` require success and failure handlers, execute
   exactly the active handler with its original payload, and return its result directly. Branches may
   return different types or void; synchronous exceptions propagate and promises are not awaited.
@@ -50,6 +52,7 @@ from installing repository development dependencies.
   `orElseThrow` throws the supplied mapped Error only on failure. `unwrap` throws the original error
   value verbatim, even if that value is a string, object, number, null, or undefined.
 - `optional` maps success to Option.Of and failure to absence, intentionally discarding the error.
+  The static and instance forms accept any success payload, including void.
 - `whenNone` flattens Result<Option<T>, E>, failing absent success via a lazy callback and preserving
   existing failure. `failSome` instead fails presence and returns Ok(void) on absence.
 - `failSuccess` retains the reference inversion: it maps success to failure and turns an existing
@@ -70,30 +73,51 @@ from installing repository development dependencies.
   Preserve this distinction when changing presence checks or considering instance reuse.
 - `map` requires non-nullable output. Use `Result.optional` or a nullable boundary when absence is
   intended. `filter`, `ifSome`, and `ifNone` retain their original lazy branch behavior.
+  Type predicates in `filter` and `Filter` narrow the payload of the returned Option.
 - `orElse(value)` extracts the payload or supplied fallback, not another Option. `orElseThrow`
   computes and throws an Error only on absence. `unwrap` throws UnwrapError on absence.
 - `asResult` keeps the original error-factory/non-callable-value convention. Factories run only on
-  absence. Use `asResultValue` for an eager error value, especially a callable value.
+  absence. Runtime uses `typeof error === "function"` to select that branch. Use `asResultValue`
+  for an eager error value, especially for constructors and values whose type hides callability.
 - `Equals`/`equals` require both payloads to be present and use ===. None equals None is intentionally
   false, matching the reference tests. Equality is not deep equality.
 - `switch` transforms Option<Result<T,E>> into Result<Option<T>,E>. `collapse` recursively removes
-  Option layers semantically, using an iterative runtime loop. These checks use this library's class
+  Option layers semantically, using an iterative runtime loop. Recursive input types collect their
+  non-Option leaves. These checks use this library's class
   identity; do not promise interoperation with unrelated Option implementations.
 - `match` requires both branches and supports void and differing return types.
 
 ## Collections and casts
 
-Join combines tuples or arrays. Tuple is its alias. Preserve positions in tuples, and short-circuit
+Join combines dense tuples or arrays. Tuple is its alias. Preserve positions in tuples, and short-circuit
 on the first Result failure or absent Option. Result collections union all possible member errors
 rather than restrict them to Error or erase them as unknown. Empty inputs succeed with [] or {}.
+A sparse slot encountered before short-circuiting throws a TypeError naming its index.
 
-Zip accepts a record with own required container fields. Visit every own key with Reflect.ownKeys,
+Zip accepts a record whose declared shape matches its own required container fields. Visit every
+own key with Reflect.ownKeys,
 including symbols and non-enumerable fields. Ignore inherited entries. Use safe object construction
 so an own __proto__ key is a payload field, not a prototype mutation.
+Reject arrays and primitives at compile time. A Result record union contributes errors from all
+branches, including fields that occur in just one branch.
 
 TypeScript cannot prove a generic mapped tuple or record is complete after a runtime loop. Local
 shape assertions are permitted only after every input has contributed its corresponding output;
 explain the invariant beside each assertion. Do not use double casts or invent never payloads.
+
+## Pipe
+
+`option.pipe(...steps)` and `result.pipe(...steps)` apply unary functions from left to right.
+The first step receives the wrapper. Each remaining step receives exactly the previous step's
+output. The final output is returned directly. With zero steps the receiver is returned by
+identity. Exceptions propagate, and promises flow through like other values.
+
+There is no fixed arity limit. Keep reusable heterogeneous steps in a tuple, for example with
+`as const`, so the compiler knows their order. A dynamic array is supported when every step
+accepts the receiver type and returns that same type. Use named stages or annotate parameters
+when TypeScript cannot infer an inline stage's input. Preserve Result
+error types across generic stages by giving those stages concrete signatures where needed.
+Branch skipping comes from the combinator used in a step, such as `map`.
 
 ## Testing changes
 
@@ -133,3 +157,4 @@ entries, and the library's development dependencies are not installed. Consumer-
 control shared storage; the checked installation resolved into the disposable cache's links store.
 
 Run make verify. Coverage measures execution; it does not prove semantics or type correctness.
+Reproductions and candidate improvements are in the [TypeScript contract audit](../knowledge/typescript-audit.md).

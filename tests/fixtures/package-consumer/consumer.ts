@@ -5,10 +5,12 @@ import {
   UnwrapError as SubpathUnwrapError,
 } from "outcome/option";
 
-const success = Result.Ok(Option.Some(21))
-  .whenNone(() => "missing")
-  .map((value) => value * 2)
-  .unwrap();
+const success = (
+  await SubpathResult.Ok(Option.Some(21))
+    .whenNone(() => "missing")
+    .andThen((value) => Result.Ok(value * 2))
+    .andThenAsync(async (value) => Result.Ok(value))
+).unwrap();
 const missing = Option.Of(undefined)
   .asResult("missing")
   .orElse((error) => error);
@@ -38,6 +40,13 @@ if (Result.Tuple([Result.Ok(1), Result.Ok("two")]).unwrap()[1] !== "two") {
 if (Option.Zip({ count: Option.Some(1) }).unwrap().count !== 1) {
   throw new Error("Zip contract failed");
 }
+const bump = Option.Map((value: number) => value + 1);
+const stages = Array.from({ length: 24 }, () => bump);
+const piped = Result.Ok(Option.Some(1)).pipe(
+  Result.Unwrap<Option<number>, never>,
+  (value: Option<number>) => value.pipe(...stages).unwrap(),
+);
+if (piped !== 25) throw new Error("Pipe contract failed");
 const match = Result.Match({
   success: (value: number) => `value:${value}`,
   failure: (error: string) => `error:${error}`,

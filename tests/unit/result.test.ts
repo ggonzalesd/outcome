@@ -395,7 +395,13 @@ describe("Result", () => {
 
     it("accepts a null error", () => {
       const result = Result.Fail<null, never>(null);
-      expect(() => result.unwrap()).toThrow();
+      expectThrown(() => result.unwrap(), null);
+    });
+
+    it("throws an undefined failure without confusing it with success", () => {
+      const result = Result.Fail(undefined);
+      expect(result.plain()).toEqual({ success: false, error: undefined });
+      expectThrown(() => result.unwrap(), undefined);
     });
 
     it("defaults the success type to never", () => {
@@ -427,13 +433,17 @@ describe("Result", () => {
       expectThrown(() => result.unwrap(), reason);
     });
 
-    it("does not invoke the original promise handlers twice", async () => {
-      const thenSpy = vi.fn();
+    it("subscribes to the input thenable exactly once", async () => {
+      const subscribed = vi.fn();
       const promise = Promise.resolve(42);
-      promise.then(thenSpy);
-      await Result.Promise(promise);
-      await Promise.resolve();
-      expect(thenSpy).toHaveBeenCalledTimes(1);
+      const thenable: PromiseLike<number> = {
+        then(onFulfilled, onRejected) {
+          subscribed();
+          return promise.then(onFulfilled, onRejected);
+        },
+      };
+      expect((await Result.Promise(thenable)).unwrap()).toBe(42);
+      expect(subscribed).toHaveBeenCalledTimes(1);
     });
   });
 

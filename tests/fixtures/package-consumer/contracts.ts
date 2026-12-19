@@ -1,5 +1,5 @@
 import { Option, Result } from "outcome";
-import type { FlattenedOption, ResultPlain } from "outcome";
+import type { FlattenedOption, NestedOption, ResultPlain } from "outcome";
 import { Result as SubpathResult } from "outcome/result";
 import { Option as SubpathOption } from "outcome/option";
 
@@ -23,6 +23,30 @@ const matched = first.match({
   success: (value) => value,
   failure: (error) => error,
 });
+const chained = first.andThen((value) =>
+  value < 0 ? Result.Fail("negative" as const) : Result.Ok(value.toString()),
+);
+const chainedAsync = first.andThenAsync((value) =>
+  value < 0
+    ? Result.Fail("negative" as const)
+    : Promise.resolve(Result.Ok(value.toString())),
+);
+const fromVoid = SubpathResult.Optional(() => 1)(Result.Ok<void>(undefined));
+const bump = SubpathOption.Map((value: number) => value + 1);
+const asText = SubpathOption.Map((value: number) => String(value));
+const stages = [bump, bump, bump, bump, bump, bump, asText] as const;
+const piped = SubpathOption.Some(1).pipe(...stages);
+
+function zipEither(
+  fields:
+    { first: Result<number, "first"> } | { second: Result<string, "second"> },
+) {
+  return SubpathResult.Zip(fields);
+}
+
+function keepStrings(input: Option<string | number>) {
+  return input.filter((value) => typeof value === "string");
+}
 
 export type ConsumerContracts = [
   Assert<Equal<typeof SubpathResult, typeof Result>>,
@@ -39,7 +63,21 @@ export type ConsumerContracts = [
   Assert<Equal<typeof required, Result<number, "outer" | "missing">>>,
   Assert<Equal<typeof captured, Promise<Result<number, unknown>>>>,
   Assert<Equal<typeof matched, number | "first">>,
+  Assert<Equal<typeof chained, Result<string, "first" | "negative">>>,
+  Assert<
+    Equal<typeof chainedAsync, Promise<Result<string, "first" | "negative">>>
+  >,
   Assert<Equal<FlattenedOption<Option<Option<number>>>, number>>,
+  Assert<Equal<FlattenedOption<NestedOption<number>>, number>>,
+  Assert<Equal<typeof fromVoid, Option<number>>>,
+  Assert<Equal<typeof piped, Option<string>>>,
+  Assert<Equal<ReturnType<typeof keepStrings>, Option<string>>>,
+  Assert<
+    Equal<
+      ReturnType<typeof zipEither>,
+      Result<{ first: number } | { second: string }, "first" | "second">
+    >
+  >,
 ];
 
 // Checked by the consumer compiler, never executed by the runtime test.
@@ -54,4 +92,11 @@ export function rejectedUsage(): void {
   plain.success = false;
   // @ts-expect-error A match must handle failures as well as successes.
   first.match({ success: (value: number) => value });
+  // @ts-expect-error The installed Zip declaration accepts records. Arrays use Join.
+  SubpathResult.Zip([first]);
+  class Missing {}
+  // @ts-expect-error Constructor-valued errors must use asResultValue.
+  SubpathOption.None().asResult(Missing);
+  // @ts-expect-error The final bump cannot consume the Option<string> produced by asText.
+  SubpathOption.Some(1).pipe(...stages, bump);
 }

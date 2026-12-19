@@ -34,6 +34,30 @@ test("Option.Zip ignores inherited absent entries", () => {
   expect(Option.Zip(entries).get()).toEqual({ own: 1 });
 });
 
+test("Join reports the index of a sparse entry", () => {
+  const options = new Array<Option<number>>(2);
+  options[0] = Option.Some(1);
+  expect(() => Option.Join(options)).toThrow(
+    "Option.Join expected an Option at index 1.",
+  );
+
+  const results = new Array<Result<number, string>>(2);
+  results[0] = Result.Ok(1);
+  expect(() => Result.Join(results)).toThrow(
+    "Result.Join expected a Result at index 1.",
+  );
+});
+
+test("Join preserves tuple positions when an array supplies a different iterator", () => {
+  const options = [Option.Some(1), Option.Some("two")] as const;
+  const results = [Result.Ok(1), Result.Ok("two")] as const;
+  options[Symbol.iterator] = () => [options[0]].values();
+  results[Symbol.iterator] = () => [results[1], results[0]].values();
+
+  expect(Option.Join(options).unwrap()).toEqual([1, "two"]);
+  expect(Result.Join(results).unwrap()).toEqual([1, "two"]);
+});
+
 test.each([null, undefined])(
   "absence keeps its input sentinel and transformations produce None (%p)",
   (value) => {

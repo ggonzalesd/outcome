@@ -1,11 +1,18 @@
+import type { ObserverPrimitive, SynchronousReturn } from "./observer.ts";
+import { runPipe } from "./pipe.ts";
+import type { PipeOutput, PipeStep, PipeSteps, RepeatedSteps } from "./pipe.ts";
 import { Result } from "./result.ts";
 import { UnwrapError } from "./unwrap-error.ts";
+import type { ZipRecord } from "./zip-record.ts";
 export { UnwrapError } from "./unwrap-error.ts";
 
 const NONE_UNWRAP_MESSAGE = "Option is None. Cannot unwrap a None value.";
 const SOME_NULLABLE_MESSAGE =
   "Option.Some requires a non-nullable value. Use Option.Of for nullable input.";
-type NonCallable<E> = E extends (...args: never[]) => unknown ? never : E;
+type EagerError<E> = E extends
+  ((...args: never[]) => unknown) | (abstract new (...args: never[]) => unknown)
+  ? never
+  : E;
 type ValueOf<O> = O extends Option<infer V> ? V : never;
 type TupleValues<T extends readonly Option<NonNullable<unknown>>[]> = {
   -readonly [K in keyof T]: ValueOf<T[K]>;
@@ -22,9 +29,16 @@ export type NestedOption<T extends NonNullable<unknown>> = Option<
 >;
 /** Extract the final payload type by removing nested Option layers. */
 export type FlattenedOption<T extends NonNullable<unknown>> =
-  T extends Option<infer U> ? FlattenedOption<U> : T;
+  FlattenedPayload<T>;
 
-/** A non-nullable value or absence, retaining the reference class API. */
+type FlattenedPayload<T, Seen = never> =
+  T extends Option<infer U>
+    ? [T] extends [Seen]
+      ? never // The leaves of this recursive branch are already being collected.
+      : FlattenedPayload<U, Seen | T>
+    : T;
+
+/** Model absence when callers need no error reason. Use Result when the reason matters. */
 export class Option<T extends NonNullable<unknown>> {
   private constructor(private readonly _v: T | null | undefined) {
     Object.freeze(this);
@@ -66,14 +80,20 @@ export class Option<T extends NonNullable<unknown>> {
 
   /** Build a functional projection that runs only on presence. */
   static Map<T extends NonNullable<unknown>, U extends NonNullable<unknown>>(
-    fn: (value: T) => U,
+    fn: (this: void, value: T) => U,
   ): (option: Option<T>) => Option<U> {
     return (option: Option<T>) => option.map(fn);
   }
 
   /** Build a functional predicate that runs only on presence. */
+  static Filter<T extends NonNullable<unknown>, S extends T>(
+    predicate: (this: void, value: T) => value is S,
+  ): (option: Option<T>) => Option<S>;
   static Filter<T extends NonNullable<unknown>>(
-    predicate: (value: T) => boolean,
+    predicate: (this: void, value: T) => boolean,
+  ): (option: Option<T>) => Option<T>;
+  static Filter<T extends NonNullable<unknown>>(
+    predicate: (this: void, value: T) => boolean,
   ): (option: Option<T>) => Option<T> {
     return (option: Option<T>) => option.filter(predicate);
   }
@@ -96,10 +116,15 @@ export class Option<T extends NonNullable<unknown>> {
     return option.collapse();
   }
 
-  /** Combine all own record fields, including symbols; return None on the first absent field. */
-  static Zip<T extends { [K in keyof T]-?: Option<NonNullable<unknown>> }>(
-    options: T,
-  ): Option<RecordValues<T>> {
+  /**
+   * Combine required own record fields, including symbols and non-enumerable fields.
+   * Inherited properties are skipped. Pass a record whose own fields match its declared shape.
+   * Return None on the first absent entry. Use Join for arrays and tuples.
+   */
+  static Zip<
+    // Key remapping checks array properties such as length as well as their elements.
+    T extends object & { [K in keyof T as K]-?: Option<NonNullable<unknown>> },
+  >(options: T & ZipRecord<T>): Option<RecordValues<T>> {
     const entries: [PropertyKey, unknown][] = [];
     for (const key of Reflect.ownKeys(options)) {
       const option = options[key as keyof T].get();
@@ -112,12 +137,22 @@ export class Option<T extends NonNullable<unknown>> {
     return Option.Some(Object.fromEntries(entries) as RecordValues<T>);
   }
 
-  /** Combine tuple/array values in order; None short-circuits the collection. */
+  /**
+   * Combine a dense tuple or array by index. Return None on the first absent entry.
+   * @throws {TypeError} If iteration encounters a sparse slot.
+   */
   static Join<const T extends readonly Option<NonNullable<unknown>>[]>(
     options: T,
   ): Option<TupleValues<T>> {
     const result: unknown[] = [];
-    for (const entry of options) {
+    const length = options.length;
+    for (let index = 0; index < length; index++) {
+      const entry = options[index];
+      if (entry === undefined) {
+        throw new TypeError(
+          `Option.Join expected an Option at index ${index}.`,
+        );
+      }
       const option = entry.get();
       if (!isPresent(option)) {
         return Option.None();
@@ -151,31 +186,39 @@ export class Option<T extends NonNullable<unknown>> {
   }
 
   /** Compare present payloads by ===; any absence intentionally compares false. */
-  equals<O extends NonNullable<unknown>>(other: Option<O>): boolean {
+  equals<O extends NonNullable<unknown>>(
+    this: this,
+    other: Option<O>,
+  ): boolean {
     return Option.Equals<T, O>(this, other);
   }
 
-  /** Extract presence or raise UnwrapError when absent. */
-  unwrap(): T {
+  /** Extract presence or throw UnwrapError. Use match, get, or orElse to handle absence as a value. */
+  unwrap(this: this): T {
     if (!isPresent(this._v)) {
       throw new UnwrapError(NONE_UNWRAP_MESSAGE);
     }
     return this._v;
   }
 
-  /** Retain the legacy factory-or-value form; use asResultValue for function-valued errors. */
-  asResult<E>(error: () => E): Result<T, E>;
-  asResult<E>(error: NonCallable<E>): Result<T, E>;
-  asResult(error: unknown): Result<T, unknown> {
+  /**
+   * On absence, invoke a function argument as a zero-argument factory or use a non-function value.
+   * Use asResultValue for eager errors, including constructors and values with erased types.
+   */
+  asResult<E>(this: this, error: (this: void) => E): Result<T, E>;
+  asResult<E>(this: this, error: EagerError<E>): Result<T, E>;
+  asResult(this: this, error: unknown): Result<T, unknown> {
     if (isPresent(this._v)) return Result.Ok(this._v);
-    // Public overloads admit only zero-argument factories in the callable branch.
+    // Runtime function identity determines this branch, even when the static type hides it.
     const value: unknown =
-      typeof error === "function" ? (error as () => unknown)() : error;
+      typeof error === "function"
+        ? (error as (this: void) => unknown)()
+        : error;
     return Result.Fail(value);
   }
 
   /** Convert absence to an error value without invoking it, even when it is callable. */
-  asResultValue<E>(error: E): Result<T, E> {
+  asResultValue<E>(this: this, error: E): Result<T, E> {
     return isPresent(this._v) ? Result.Ok(this._v) : Result.Fail(error);
   }
 
@@ -191,7 +234,7 @@ export class Option<T extends NonNullable<unknown>> {
   }
 
   /** Flatten all nested Options without recursive calls that can exhaust the stack. */
-  collapse(): Option<FlattenedOption<T>> {
+  collapse(this: this): Option<FlattenedOption<T>> {
     let value: unknown = this._v;
     while (value instanceof Option) value = value.get();
     // The loop removed all nested Option layers; only the final payload or absence remains.
@@ -199,12 +242,12 @@ export class Option<T extends NonNullable<unknown>> {
   }
 
   /** Extract presence or use the supplied fallback payload. */
-  orElse(defaultValue: T): T {
+  orElse(this: this, defaultValue: T): T {
     return isPresent(this._v) ? this._v : defaultValue;
   }
 
   /** Extract presence or lazily construct and throw an Error. */
-  orElseThrow<N extends Error>(fn: () => N): T {
+  orElseThrow<N extends Error>(this: this, fn: (this: void) => N): T {
     if (!isPresent(this._v)) {
       throw fn();
     }
@@ -212,7 +255,12 @@ export class Option<T extends NonNullable<unknown>> {
   }
 
   /** Retain presence only when the predicate passes; skip the predicate on absence. */
-  filter(predicate: (value: T) => boolean): Option<T> {
+  filter<S extends T>(
+    this: this,
+    predicate: (this: void, value: T) => value is S,
+  ): Option<S>;
+  filter(this: this, predicate: (this: void, value: T) => boolean): Option<T>;
+  filter(this: this, predicate: (this: void, value: T) => boolean): Option<T> {
     if (isPresent(this._v) && predicate(this._v)) {
       return this;
     }
@@ -220,15 +268,39 @@ export class Option<T extends NonNullable<unknown>> {
   }
 
   /** Transform presence into a non-nullable payload; skip absence and propagate callback errors. */
-  map<U extends NonNullable<unknown>>(fn: (value: T) => U): Option<U> {
+  map<U extends NonNullable<unknown>>(
+    this: this,
+    fn: (this: void, value: T) => U,
+  ): Option<U> {
     if (isPresent(this._v)) {
       return Option.Some(fn(this._v));
     }
     return Option.None<U>();
   }
 
-  /** Execute exactly one exhaustive branch handler, allowing differing outputs or void. */
-  match<U, V = U>(patterns: { some: (value: T) => U; none: () => V }): U | V {
+  /** Pass this Option through any number of typed steps and return the last output. */
+  pipe(this: this): this;
+  pipe<Output>(this: this, step: (this: void, input: this) => Output): Output;
+  pipe<const Steps extends readonly ((this: void, input: this) => this)[]>(
+    this: this,
+    ...steps: Steps & RepeatedSteps<Steps>
+  ): this;
+  pipe<const Outputs extends readonly [unknown, unknown, ...unknown[]]>(
+    this: this,
+    ...steps: PipeSteps<this, Outputs>
+  ): PipeOutput<Outputs>;
+  pipe(this: this, ...steps: PipeStep[]): unknown {
+    return runPipe(this, steps);
+  }
+
+  /** Return the active handler's output, including promises, and propagate synchronous exceptions. */
+  match<U, V = U>(
+    this: this,
+    patterns: {
+      some: (value: T) => U;
+      none: () => V;
+    },
+  ): U | V {
     if (isPresent(this._v)) {
       return patterns.some(this._v);
     }
@@ -236,20 +308,30 @@ export class Option<T extends NonNullable<unknown>> {
   }
 
   /** Expose the payload or original nullable sentinel without unwrapping. */
-  get(): T | null | undefined {
+  get(this: this): T | null | undefined {
     return this._v;
   }
 
-  /** Observe presence once and return this instance; skip absence. */
-  ifSome(fn: (value: T) => void): this {
+  /** Observe presence synchronously and return this instance. Use match for async work. */
+  ifSome<Callback extends (this: void, value: T) => unknown>(
+    this: this,
+    fn:
+      | (Callback & SynchronousReturn<NoInfer<Callback>>)
+      | ((this: void, value: T) => ObserverPrimitive),
+  ): this {
     if (isPresent(this._v)) {
       fn(this._v);
     }
     return this;
   }
 
-  /** Observe absence once and return this instance; skip presence. */
-  ifNone(fn: () => void): this {
+  /** Observe absence synchronously and return this instance. Use match for async work. */
+  ifNone<Callback extends (this: void) => unknown>(
+    this: this,
+    fn:
+      | (Callback & SynchronousReturn<NoInfer<Callback>>)
+      | ((this: void) => ObserverPrimitive),
+  ): this {
     if (!isPresent(this._v)) {
       fn();
     }

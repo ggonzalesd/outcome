@@ -68,10 +68,19 @@ try {
     temporary,
   ]);
 
-  for (const name of ["index", "result", "option", "unwrap-error"]) {
-    const declaration = readFileSync(join(temporary, `${name}.d.ts`), "utf8");
+  const declarations = [
+    "index.d.ts",
+    "result.d.ts",
+    "option.d.ts",
+    "observer.d.ts",
+    "pipe.d.ts",
+    "unwrap-error.d.ts",
+    "zip-record.d.ts",
+  ];
+  for (const name of declarations) {
+    const declaration = readFileSync(join(temporary, name), "utf8");
     writeFileSync(
-      join(dist, `${name}.d.ts`),
+      join(dist, name),
       declaration.replace(/(from\s+["']\.\/[^"']+)\.ts(["'])/g, "$1.js$2"),
     );
   }
@@ -110,10 +119,7 @@ try {
         },
         files: [
           "index.mjs",
-          "index.d.ts",
-          "result.d.ts",
-          "option.d.ts",
-          "unwrap-error.d.ts",
+          ...declarations,
           "result.js",
           "option.js",
           "README.md",

@@ -121,6 +121,27 @@ Zip visits all own record fields, including symbols and non-enumerable propertie
 inherited properties. An own __proto__ field is safely retained as data. Input contracts must
 represent records with own required container fields.
 
+## Pipe
+
+`Option` and `Result` both support `pipe(...steps)`. Each step receives the preceding
+step's output, starting with the wrapper. An empty pipe returns the original instance.
+
+```ts
+const increment = Option.Map((value: number) => value + 1);
+const show = Option.Map((value: number) => String(value));
+const required = (option: Option<string>) =>
+  option.asResultValue("missing" as const);
+const steps = [increment, increment, increment, increment, show, required] as const;
+
+const output = Option.Some(1).pipe(...steps);
+// Result<string, "missing">
+```
+
+Use a tuple for an ordered sequence of different types. An array of runtime-selected steps
+can be spread when each step accepts and returns the receiver's type. The number of steps
+has no fixed limit. In cases where TypeScript cannot infer a stage's input, use a named
+function with a concrete signature or annotate the parameter.
+
 ## Option
 
 ```ts

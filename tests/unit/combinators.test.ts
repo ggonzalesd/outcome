@@ -2,6 +2,49 @@ import { describe, expect, mock, test } from "bun:test";
 import { Option, Result } from "../../src/index.ts";
 import { expectThrown } from "../helpers/expect-thrown.ts";
 
+describe("variadic pipe", () => {
+  test("runs a long tuple of repeated stages and returns the last stage's value", () => {
+    const increment = Option.Map((value: number) => value + 1);
+    const block = [increment, increment, increment, increment] as const;
+    const stages = [...block, ...block, ...block, ...block] as const;
+    const stringify = Option.Map((value: number) => String(value));
+    const required = (value: Option<string>) => value.asResultValue("missing");
+    expect(
+      Option.Some(1)
+        .pipe(...stages, stringify, required)
+        .plain(),
+    ).toEqual({
+      success: true,
+      value: "17",
+    });
+  });
+
+  test("returns the receiver with no stages and leaves branch skipping to the stages", () => {
+    const absent = Option.None<number>();
+    const failed = Result.Fail("input");
+    const visit = mock((value: number) => value + 1);
+    expect(absent.pipe()).toBe(absent);
+    expect(failed.pipe()).toBe(failed);
+    expect(absent.pipe(Option.Map(visit)).get()).toBeNull();
+    expect(failed.pipe(Result.Map(visit)).plain()).toEqual(failed.plain());
+    expect(visit).not.toHaveBeenCalled();
+  });
+
+  test("propagates a thrown value and returns a promise output unchanged", () => {
+    const result = Result.Ok(1);
+    const error = { code: "raised" };
+    const promise = Promise.resolve(2);
+    expectThrown(
+      () =>
+        result.pipe(() => {
+          throw error;
+        }),
+      error,
+    );
+    expect(result.pipe(() => promise)).toBe(promise);
+  });
+});
+
 describe("Result match", () => {
   test("runs only the active handler with the original payload and returns its output", () => {
     const value = { count: 2 };
