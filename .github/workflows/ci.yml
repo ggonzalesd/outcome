@@ -1,8 +1,9 @@
-name: Verify
+name: Verify and release
 
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
 
 permissions:
@@ -10,20 +11,38 @@ permissions:
 
 concurrency:
   group: verify-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 jobs:
   verify:
+    if: github.event.deleted != true
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: ${{ github.ref_type == 'tag' && '0' || '1' }}
       - name: Configure shared Bun cache
         run: echo "BUN_INSTALL_CACHE_DIR=$RUNNER_TEMP/bun-cache" >> "$GITHUB_ENV"
       - uses: jdx/mise-action@v4
         with:
           version: 2026.9.9
           cache: true
+      - name: Validate release tag
+        if: github.ref_type == 'tag'
+        shell: bash
+        run: |
+          version="$(bun -e 'console.log(require("./package.json").version)')"
+          if [[ ! "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ || "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::Release tag must match package.json version (expected v$version)."
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor HEAD refs/remotes/origin/main; then
+            echo "::error::Release tag must point to a commit on main."
+            exit 1
+          fi
+          echo "OUTCOME_RELEASE_ARCHIVE=$RUNNER_TEMP/outcome-$version.tgz" >> "$GITHUB_ENV"
       - name: Restore shared Bun cache
         uses: actions/cache@v6
         with:
@@ -36,3 +55,33 @@ jobs:
         run: bun run verify
       - name: Check package file selection
         run: bun run pack:check
+      - name: Upload verified release archive
+        if: github.ref_type == 'tag'
+        uses: actions/upload-artifact@v4
+        with:
+          name: outcome-release
+          path: ${{ env.OUTCOME_RELEASE_ARCHIVE }}
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: outcome-release
+          path: ${{ runner.temp }}
+      - name: Attach verified archive to release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          archive="$RUNNER_TEMP/outcome-${GITHUB_REF_NAME#v}.tgz"
+          gh release create "$GITHUB_REF_NAME" "$archive" \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes \
+            --title "Outcome $GITHUB_REF_NAME"

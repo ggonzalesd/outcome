@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import {
+  copyFileSync,
   cpSync,
   existsSync,
   mkdtempSync,
@@ -311,6 +312,11 @@ test("a built release archive preserves public entries, types, and class identit
       "Some",
       "match",
     ]);
+    const releaseArchive = process.env.OUTCOME_RELEASE_ARCHIVE;
+    if (releaseArchive) {
+      // Publish the same archive the independent consumer installed and tested.
+      copyFileSync(join(temporary, archive), releaseArchive);
+    }
   } finally {
     rmSync(temporary, { recursive: true, force: true });
   }

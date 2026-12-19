@@ -254,9 +254,9 @@ snapshot; GitHub does not substitute a release asset for that snapshot. Generate
 are not tracked, so direct GitHub dependencies continue to use the source exports. `make verify`
 checks both the existing source package and the built archive in separate offline consumers.
 
-For a release, verify the version and commit, push the authorized commit and a new version tag,
-then attach the generated archive with `gh release create TAG ARCHIVE --verify-tag --notes-file NOTES`.
-Published tags are never moved. Pushing, tagging, and creating a release require explicit approval.
+GitHub Actions verifies pull requests and pushes to `main`. To release, push an authorized
+`vMAJOR.MINOR.PATCH` tag on `main` that matches `package.json`. The workflow publishes a GitHub
+Release with generated notes and the exact archive installed and tested by the offline consumer.
 
 Shared storage is configured by the consumer or its global Bun configuration. To enable it in a
 consumer's bunfig.toml:
