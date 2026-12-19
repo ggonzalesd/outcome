@@ -214,12 +214,12 @@ calling Promise is outside its capture boundary. Exceptions from error mappers p
 
 The repository is [ggonzalesd/outcome](https://github.com/ggonzalesd/outcome). The package exports
 TypeScript source for Bun through the root, `outcome/result`, and `outcome/option`. No registry
-publication or installation-time build is required. Install v0.2.0:
+publication or installation-time build is required. Install v0.3.0:
 
 ```json
 {
   "dependencies": {
-    "outcome": "github:ggonzalesd/outcome#v0.2.0"
+    "outcome": "github:ggonzalesd/outcome#v0.3.0"
   }
 }
 ```
