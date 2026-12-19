@@ -1,7 +1,8 @@
 # ADR-001: A focused pure core distributed from GitHub
 
 Status: Superseded for the core API by [ADR-002](ADR-002-preserve-reference-class-api.md).
-The GitHub-only distribution and tooling decisions remain in effect.
+The source-tag and tooling decisions remain in effect. The compiled distribution now also targets
+npm as `outcome-ts`, with publication from the verified GitHub release archive.
 
 Date: 2026-10-01
 
@@ -31,8 +32,8 @@ rather than preserve those accidental semantics.
 
 ## Consequences and limits
 
-Compatibility with Node, browsers, or other package managers is not yet a supported distribution
-contract. The core avoids runtime-specific dependencies so those formats can be added deliberately.
+The compiled `outcome-ts` archive is ESM with TypeScript declarations and is checked in Bun and Node.
+GitHub source tags retain the private `outcome` package for Bun.
 No upstream GitHub repository, release tag, initial commit, or license is created implicitly.
 Collection combinators, deep equality, recursive flattening, and application-specific helpers are
 deferred. This decision does not approve any later public API additions.

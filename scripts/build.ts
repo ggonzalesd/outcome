@@ -31,8 +31,6 @@ try {
   if (
     typeof metadata !== "object" ||
     metadata === null ||
-    !("name" in metadata) ||
-    typeof metadata.name !== "string" ||
     !("version" in metadata) ||
     typeof metadata.version !== "string" ||
     !("license" in metadata) ||
@@ -96,22 +94,28 @@ try {
   const readme = readFileSync(join(root, "README.md"), "utf8");
   writeFileSync(
     join(dist, "README.md"),
-    readme.replace(
-      /\]\((docs\/[^)]+|AGENTS\.md)\)/g,
-      `](https://github.com/ggonzalesd/outcome/blob/v${metadata.version}/$1)`,
-    ),
+    readme
+      .replace('from "outcome";', 'from "outcome-ts";')
+      .replace(
+        /\]\((docs\/[^)]+|AGENTS\.md)\)/g,
+        `](https://github.com/ggonzalesd/outcome/blob/v${metadata.version}/$1)`,
+      ),
   );
   writeFileSync(
     join(dist, "package.json"),
     `${JSON.stringify(
       {
-        name: metadata.name,
+        name: "outcome-ts",
         version: metadata.version,
-        private: true,
+        description: "Typed Result and Option primitives for TypeScript.",
         type: "module",
         sideEffects: false,
         license: metadata.license,
         repository: metadata.repository,
+        publishConfig: {
+          registry: "https://registry.npmjs.org",
+          access: "public",
+        },
         exports: {
           ".": { types: "./index.d.ts", default: "./index.mjs" },
           "./result": { types: "./result.d.ts", default: "./result.js" },

@@ -213,8 +213,7 @@ calling Promise is outside its capture boundary. Exceptions from error mappers p
 ## GitHub consumption
 
 The repository is [ggonzalesd/outcome](https://github.com/ggonzalesd/outcome). The package exports
-TypeScript source for Bun through the root, `outcome/result`, and `outcome/option`. No registry
-publication or installation-time build is required. Install v0.3.0:
+TypeScript source for Bun through the root, `outcome/result`, and `outcome/option`. Install v0.3.0:
 
 ```json
 {
@@ -227,17 +226,16 @@ publication or installation-time build is required. Install v0.3.0:
 Run bun install and track the consumer's bun.lock. Version tags identify fixed revisions and are
 never moved after publication. To upgrade, select a new version tag and update the lockfile. A full
 commit reference can also pin a revision. See the [v0.2.0 release notes](docs/releases/v0.2.0.md).
-The private package.json flag prevents registry publication, not GitHub visibility. A supported
-Node/browser distribution has not yet been added.
+The root manifest is private. The compiled archive uses the npm name `outcome-ts`.
 
 ## Compact release build
 
 `make build` creates `dist/index.mjs`, a minified ESM bundle with public and class names retained,
-alongside TypeScript declarations. Two small JavaScript re-exports preserve `outcome/result` and
-`outcome/option` and share the same class identities as the root entry. The build includes a
+alongside TypeScript declarations. Two small JavaScript re-exports provide `outcome-ts/result` and
+`outcome-ts/option` and share the same class identities as the root entry. The build includes a
 standalone package manifest, README, and license, with no source files or runtime dependencies.
-It uses the project's existing Bun and TypeScript tools. It does not claim Node or browser support
-without separate compatibility testing.
+Integration tests exercise the installed archive in Bun and Node and check its declarations in
+TypeScript with Bundler and NodeNext resolution.
 
 To prepare a release archive after building and verifying the intended version:
 
@@ -257,6 +255,11 @@ checks both the existing source package and the built archive in separate offlin
 GitHub Actions verifies pull requests and pushes to `main`. To release, push an authorized
 `vMAJOR.MINOR.PATCH` tag on `main` that matches `package.json`. The workflow publishes a GitHub
 Release with generated notes and the exact archive installed and tested by the offline consumer.
+
+The first npm publication uses that archive and an authenticated npm account with 2FA. For subsequent
+tags, configure [Trusted Publishing](https://docs.npmjs.com/trusted-publishers/) on `outcome-ts`
+for `ggonzalesd/outcome` and `ci.yml`, allow `npm publish`, and set the GitHub Actions repository
+variable `NPM_PUBLISH_ENABLED` to `true`. The npm job uses the same verified tarball as GitHub Releases.
 
 Shared storage is configured by the consumer or its global Bun configuration. To enable it in a
 consumer's bunfig.toml:

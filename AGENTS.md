@@ -6,8 +6,9 @@ tool-specific files are pointers, not separate manuals.
 ## 1. Purpose and scope
 
 Outcome contains only `Result<T, E>` and `Option<T>` and their immediate supporting contracts.
-Develop and test with Bun managed by mise. Distribute from GitHub; do not publish to a registry.
-The initial distribution exports TypeScript source for Bun consumers.
+Develop with Bun managed by mise. GitHub source tags expose TypeScript for Bun consumers.
+The compiled ESM archive is tested in Bun and Node and can be distributed through GitHub Releases
+and npm as `outcome-ts`. Registry publication requires explicit maintainer authorization.
 
 There is one pure core, not an application with services or adapters. Do not add empty domain,
 application, or infrastructure layers. Keep filesystem, network, runtime, and tooling concerns in
@@ -43,7 +44,7 @@ application, or infrastructure layers. Keep filesystem, network, runtime, and to
 | `src/index.ts` | Public root exports |
 | `tests/unit/` | Behavior, laziness, error propagation, and composition laws |
 | `tests/types/contracts.ts` | Inference, narrowing, and rejected misuse |
-| `tests/integration/` | Packed-package consumption by a separate Bun project |
+| `tests/integration/` | Packed-package consumption and runtime checks in Bun and Node |
 | `scripts/` | Repository checks; never shipped as library code |
 | `docs/` | Decisions, playbooks, architecture, and session history |
 

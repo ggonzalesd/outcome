@@ -136,7 +136,7 @@ test("a separate Bun project installs the tarball and checks runtime and type co
   }
 });
 
-test("a built release archive preserves public entries, types, and class identity", () => {
+test("outcome-ts preserves public entries, types, and class identity in Bun and Node", () => {
   const temporary = mkdtempSync(join(tmpdir(), "outcome-built-consumer-"));
   try {
     run([process.execPath, "run", "build"], root);
@@ -159,13 +159,23 @@ test("a built release archive preserves public entries, types, and class identit
     cpSync(join(root, "tests", "fixtures", "package-consumer"), consumer, {
       recursive: true,
     });
+    for (const fixture of ["consumer.ts", "contracts.ts"]) {
+      const path = join(consumer, fixture);
+      const source = readFileSync(path, "utf8");
+      writeFileSync(
+        path,
+        source
+          .replaceAll('"outcome"', '"outcome-ts"')
+          .replaceAll('"outcome/', '"outcome-ts/'),
+      );
+    }
     writeFileSync(
       join(consumer, "package.json"),
       JSON.stringify({
         name: "outcome-built-consumer",
         type: "module",
         private: true,
-        dependencies: { outcome: `file:${join(temporary, archive)}` },
+        dependencies: { "outcome-ts": `file:${join(temporary, archive)}` },
       }),
     );
     run(
@@ -212,17 +222,32 @@ test("a built release archive preserves public entries, types, and class identit
       ],
       consumer,
     );
-    expect(JSON.parse(output)).toEqual({
+    const expected = {
       success: 42,
       missing: "missing",
       unwrapError: true,
-    });
+    };
+    expect(JSON.parse(output)).toEqual(expected);
+    const entry = readFileSync(join(consumer, "consumer.ts"), "utf8");
+    writeFileSync(
+      join(consumer, "consumer.mjs"),
+      new Bun.Transpiler({ loader: "ts" }).transformSync(entry),
+    );
+    run(
+      [
+        "node",
+        "--input-type=module",
+        "--eval",
+        `import assert from "node:assert/strict"; import { observed } from "./consumer.mjs"; assert.deepEqual(observed, ${JSON.stringify(expected)});`,
+      ],
+      consumer,
+    );
     const contracts = join(consumer, "contracts.ts");
     writeFileSync(
       contracts,
       [
-        'import { Option } from "outcome/option";',
-        'import { Result } from "outcome/result";',
+        'import { Option } from "outcome-ts/option";',
+        'import { Result } from "outcome-ts/result";',
         "const start = Result.Ok(1);",
         "start.andThen(async (value) => Result.Ok(value));",
         "void start.andThenAsync(async (value) => String(value));",
@@ -278,7 +303,19 @@ test("a built release archive preserves public entries, types, and class identit
     expect(diagnostics[9]).toContain(
       "Return a value or a thenable with a required then method that accepts a fulfillment callback",
     );
-    const installed = join(consumer, "node_modules", "outcome");
+    const installed = join(consumer, "node_modules", "outcome-ts");
+    const manifest: unknown = JSON.parse(
+      readFileSync(join(installed, "package.json"), "utf8"),
+    );
+    expect(manifest).toMatchObject({
+      name: "outcome-ts",
+      type: "module",
+      publishConfig: {
+        registry: "https://registry.npmjs.org",
+        access: "public",
+      },
+    });
+    expect(manifest).not.toHaveProperty("private");
     expect(readdirSync(installed).sort()).toEqual([
       "LICENSE",
       "README.md",
@@ -299,7 +336,7 @@ test("a built release archive preserves public entries, types, and class identit
         process.execPath,
         "--no-install",
         "--eval",
-        'import { Result, Option, UnwrapError } from "outcome"; console.log(JSON.stringify([Result.name, Option.name, UnwrapError.name, Result.Ok.name, Result.prototype.match.name, Option.Some.name, Option.prototype.match.name]));',
+        'import { Result, Option, UnwrapError } from "outcome-ts"; console.log(JSON.stringify([Result.name, Option.name, UnwrapError.name, Result.Ok.name, Result.prototype.match.name, Option.Some.name, Option.prototype.match.name]));',
       ],
       consumer,
     );
