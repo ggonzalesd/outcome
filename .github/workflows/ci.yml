@@ -11,18 +11,20 @@ permissions:
 
 concurrency:
   group: verify-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   verify:
     if: github.event.deleted != true
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-          fetch-depth: ${{ github.ref_type == 'tag' && '0' || '1' }}
+          fetch-depth: ${{ github.event_name == 'push' && '0' || '1' }}
       - name: Configure shared Bun cache
         run: echo "BUN_INSTALL_CACHE_DIR=$RUNNER_TEMP/bun-cache" >> "$GITHUB_ENV"
       - uses: jdx/mise-action@v4
@@ -33,19 +35,30 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - name: Validate release tag
-        if: github.ref_type == 'tag'
+      - name: Select release from package version
+        id: release
+        if: github.event_name == 'push'
         shell: bash
         run: |
           version="$(bun -e 'console.log(require("./package.json").version)')"
-          if [[ ! "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ || "$GITHUB_REF_NAME" != "v$version" ]]; then
-            echo "::error::Release tag must match package.json version (expected v$version)."
+          tag="v$version"
+          if [[ ! "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::package.json must use a MAJOR.MINOR.PATCH release version."
             exit 1
           fi
-          if ! git merge-base --is-ancestor HEAD refs/remotes/origin/main; then
-            echo "::error::Release tag must point to a commit on main."
-            exit 1
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            if [[ "$GITHUB_REF_NAME" != "$tag" ]] || ! git merge-base --is-ancestor HEAD refs/remotes/origin/main; then
+              echo "::error::Release tag must match package.json ($tag) and point to a commit on main."
+              exit 1
+            fi
+          else
+            # A rerun of the release commit can resume after the tag has been created.
+            existing_commit="$(git rev-parse --verify --quiet "refs/tags/$tag^{commit}" || true)"
+            if [[ -n "$existing_commit" && "$existing_commit" != "$GITHUB_SHA" ]]; then
+              exit 0
+            fi
           fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "OUTCOME_RELEASE_ARCHIVE=$RUNNER_TEMP/outcome-$version.tgz" >> "$GITHUB_ENV"
       - name: Restore shared Bun cache
         uses: actions/cache@v6
@@ -60,23 +73,24 @@ jobs:
       - name: Check package file selection
         run: bun run pack:check
       - name: Upload verified release archive
-        if: github.ref_type == 'tag'
-        uses: actions/upload-artifact@v4
+        if: steps.release.outputs.tag != ''
+        uses: actions/upload-artifact@v7
         with:
           name: outcome-release
           path: ${{ env.OUTCOME_RELEASE_ARCHIVE }}
           if-no-files-found: error
+          overwrite: true
 
   release:
     name: Publish GitHub Release
-    if: github.event_name == 'push' && github.ref_type == 'tag'
+    if: needs.verify.outputs.tag != ''
     needs: verify
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: outcome-release
           path: ${{ runner.temp }}
@@ -84,16 +98,32 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.verify.outputs.tag }}
         run: |
-          archive="$RUNNER_TEMP/outcome-${GITHUB_REF_NAME#v}.tgz"
-          gh release create "$GITHUB_REF_NAME" "$archive" \
+          filename="outcome-${RELEASE_TAG#v}.tgz"
+          archive="$RUNNER_TEMP/$filename"
+          ref="refs/tags/$RELEASE_TAG"
+          tagged_commit="$(git ls-remote --tags "https://github.com/$GITHUB_REPOSITORY.git" "$ref" "$ref^{}" | tail -n 1 | cut -f 1)"
+          if [[ -z "$tagged_commit" && "$GITHUB_REF" == "refs/heads/main" ]]; then
+            gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="$ref" -f sha="$GITHUB_SHA" --silent
+          elif [[ "$tagged_commit" != "$GITHUB_SHA" ]]; then
+            echo "::error::$RELEASE_TAG must identify the verified commit."
+            exit 1
+          fi
+          if existing="$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets,isDraft)"; then
+            digest="sha256:$(sha256sum "$archive" | cut -d ' ' -f 1)"
+            jq -e --arg name "$filename" --arg digest "$digest" \
+              '.isDraft == false and any(.assets[]; .name == $name and .digest == $digest)' <<< "$existing"
+            exit 0
+          fi
+          gh release create "$RELEASE_TAG" "$archive" \
             --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes \
-            --title "Outcome $GITHUB_REF_NAME"
+            --title "Outcome $RELEASE_TAG"
 
   npm:
     name: Publish outcome-ts to npm
-    if: github.event_name == 'push' && github.ref_type == 'tag' && vars.NPM_PUBLISH_ENABLED == 'true'
-    needs: verify
+    if: vars.NPM_PUBLISH_ENABLED == 'true'
+    needs: [verify, release]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -105,9 +135,23 @@ jobs:
           node-version: 24
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: outcome-release
           path: ${{ runner.temp }}
       - name: Publish the verified release archive
-        run: npm publish "$RUNNER_TEMP/outcome-${GITHUB_REF_NAME#v}.tgz" --access public
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ needs.verify.outputs.tag }}
+        run: |
+          version="${RELEASE_TAG#v}"
+          archive="$RUNNER_TEMP/outcome-$version.tgz"
+          if existing="$(npm view "outcome-ts@$version" dist.integrity --prefer-online)"; then
+            digest="sha512-$(openssl dgst -sha512 -binary "$archive" | openssl base64 -A)"
+            if [[ "$existing" != "$digest" ]]; then
+              echo "::error::outcome-ts@$version exists with different contents."
+              exit 1
+            fi
+            exit 0
+          fi
+          npm publish "$archive" --access public --ignore-scripts

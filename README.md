@@ -252,14 +252,11 @@ snapshot; GitHub does not substitute a release asset for that snapshot. Generate
 are not tracked, so direct GitHub dependencies continue to use the source exports. `make verify`
 checks both the existing source package and the built archive in separate offline consumers.
 
-GitHub Actions verifies pull requests and pushes to `main`. To release, push an authorized
-`vMAJOR.MINOR.PATCH` tag on `main` that matches `package.json`. The workflow publishes a GitHub
-Release with generated notes and the exact archive installed and tested by the offline consumer.
-
-The first npm publication uses that archive and an authenticated npm account with 2FA. For subsequent
-tags, configure [Trusted Publishing](https://docs.npmjs.com/trusted-publishers/) on `outcome-ts`
-for `ggonzalesd/outcome` and `ci.yml`, allow `npm publish`, and set the GitHub Actions repository
-variable `NPM_PUBLISH_ENABLED` to `true`. The npm job uses the same verified tarball as GitHub Releases.
+GitHub Actions verifies pull requests and pushes to `main`. To release, bump `version` in
+`package.json` and merge the change to `main`. After verification, CI creates the matching
+`vMAJOR.MINOR.PATCH` tag and attaches the verified archive to the GitHub Release. With the
+`NPM_PUBLISH_ENABLED` repository variable enabled, npm receives the same archive via
+[Trusted Publishing](https://docs.npmjs.com/trusted-publishers/) for `ggonzalesd/outcome` and `ci.yml`.
 
 Shared storage is configured by the consumer or its global Bun configuration. To enable it in a
 consumer's bunfig.toml:

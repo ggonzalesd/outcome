@@ -10,3 +10,5 @@ The examples run under Bun and the repository typecheck. This audit adds no publ
 Prepared the compiled `outcome-ts` archive for npm and added Node runtime verification alongside the
 installed Bun and TypeScript consumer checks. GitHub Actions can publish the verified archive after
 Trusted Publishing is configured. The source-tag package retains the `outcome` name.
+Version bumps merged to `main` create a tag and release after verification, then publish the same
+archive to npm with Trusted Publishing.
